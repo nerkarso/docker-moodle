@@ -42,6 +42,14 @@ if [ -d local ]; then
   chown -R www-data:www-data moodle/public/local
 fi
 
+# Copy volume mounted add-on plugins, laid out as in moodle/public
+# (for example addons/mod/attendance or addons/course/format/tiles)
+if [ -d addons ]; then
+  chown -R www-data:www-data addons
+  mkdir -p moodle/public
+  cp -a addons/. moodle/public/
+fi
+
 # Ensure permissions for moodledata
 chown -R www-data:www-data moodledata
 
