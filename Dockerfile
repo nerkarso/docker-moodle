@@ -8,6 +8,9 @@ RUN apt-get update && apt-get install -y \
     libmariadb-dev \
     libzip-dev \
     libgd-dev \
+    libjpeg62-turbo-dev \
+    libfreetype-dev \
+    libwebp-dev \
     libxml2-dev \
     libonig-dev \
     sudo \
@@ -20,6 +23,9 @@ RUN apt-get update && apt-get install -y \
 
 # Install Composer from the official image.
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+# Build GD with JPEG, FreeType and WebP support
+RUN docker-php-ext-configure gd --with-jpeg --with-freetype --with-webp
 
 RUN docker-php-ext-install -j$(nproc) \
     intl \
