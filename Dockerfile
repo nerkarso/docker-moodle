@@ -59,8 +59,24 @@ RUN cat /tmp/moodle-apache.conf >> /etc/apache2/sites-available/000-default.conf
 # Set working directory
 WORKDIR /var/www/html
 
+# Download Moodle when the image is built.
+# MOODLE_VERSION is the branch, for example stable501. MOODLE_URL overrides the
+# download link, for example to pin a release. Change MOODLE_BUILD to any new
+# value to force a fresh download, because Docker caches this step.
+ARG MOODLE_VERSION=stable501
+ARG MOODLE_URL=
+ARG MOODLE_BUILD=
+RUN set -eu; \
+    url="${MOODLE_URL:-https://packaging.moodle.org/${MOODLE_VERSION}/moodle-latest-${MOODLE_VERSION#stable}.zip}"; \
+    echo "Moodle download: $url (build: ${MOODLE_BUILD:-none})"; \
+    curl -fsSL -o moodle.zip "$url"; \
+    unzip -q moodle.zip; \
+    rm moodle.zip; \
+    composer install --no-dev --classmap-authoritative --working-dir=moodle; \
+    chown -R www-data:www-data moodle
+
 # Copy custom Moodle configuration in container
-COPY config-dist.php .
+COPY --chown=www-data:www-data config-dist.php moodle/config.php
 
 FROM base AS runtime
 

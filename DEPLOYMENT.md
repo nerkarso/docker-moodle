@@ -21,6 +21,8 @@ Use the `mysql:8.4` image. Under **Advanced**, add these **Arguments** (one per 
 
 Create an **Application** from this repository with the **Dockerfile** build type. Add the environment variables from the [README](README.md#configuration). Set `MOODLE_DB_HOST` to the app name of the MySQL service.
 
+The [build settings](README.md#build-settings) go in the **Build-time Arguments** box on the **Environment** tab, for example `MOODLE_BUILD=2026-12-17`. You do not need them for a first deploy: the defaults download the latest Moodle 5.1.
+
 Add these mounts under **Advanced**, **Volumes**:
 
 | Type   | Name             | Path in the container                     |
@@ -243,19 +245,48 @@ Then browse to `http://localhost:8080`. Connect with host `<valkey app name>`, p
 
 ## Upgrades
 
-Run these after the Moodle code changes (a redeploy that downloaded a newer version, or restored plugins). Take a database dump first.
+Moodle is part of the image, and a pending upgrade runs by itself when the container starts. So an upgrade is a deploy.
+
+### Update to the newest release of the same version (for example 5.1.x)
+
+1. Run the database and `moodledata` backups by hand and check the files reach the bucket.
+2. In **Build-time Arguments**, set `MOODLE_BUILD` to a new value, such as today's date.
+3. Deploy. Dokploy builds an image with the newest Moodle. When the container starts it turns on maintenance mode, upgrades, clears caches and turns maintenance mode off.
+4. Check the container log for `Moodle upgrade finished.`, then log in and open a course.
+
+A deploy that keeps the same `MOODLE_BUILD` keeps the same Moodle, so a settings change never upgrades Moodle by accident.
+
+### Move to a new major version (for example 5.1 to 5.2)
+
+1. Do the backups first. Moodle cannot be downgraded, so the database backup is your only way back.
+2. Check that the new version supports the PHP version in the `Dockerfile`, and that every plugin in `addons` has a release for it. Plugins without one block the upgrade.
+3. In **Build-time Arguments**, set `MOODLE_VERSION` (for example `stable502`) and a new `MOODLE_BUILD`.
+4. Deploy and check the log, as above.
+
+To run the upgrade yourself instead, set `MOODLE_AUTO_UPGRADE=false`. Then run, after the container is up:
 
 ```bash
-php admin/cli/upgrade.php --is-pending      # exit code 2 means an upgrade is needed
+php admin/cli/maintenance.php --enable
 php admin/cli/upgrade.php --non-interactive
 php admin/cli/purge_caches.php
+php admin/cli/maintenance.php --disable
 ```
 
 Run them as `www-data` from the `moodle` folder, for example:
 
 ```bash
-docker exec -u www-data -w /var/www/html/moodle <container> php admin/cli/upgrade.php
+docker exec -u www-data -w /var/www/html/moodle <container> php admin/cli/upgrade.php --is-pending
 ```
+
+(`--is-pending` ends with exit code 2 when an upgrade is needed.)
+
+### Pin a release
+
+Set `MOODLE_URL` to a release link, such as `https://packaging.moodle.org/stable501/moodle-5.1.10.zip`. Do not pin to a release older than the version your database already has. Moodle refuses to start on older code. The weekly builds (`5.1.10+`) are newer than the plain release.
+
+### If the upgrade fails
+
+The site stays in maintenance mode, and the log shows why. Fix the cause (often a plugin without a compatible version) and deploy again. If you must go back, restore the database backup and deploy the previous version.
 
 ## Moving to a new server
 

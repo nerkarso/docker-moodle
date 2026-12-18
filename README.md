@@ -6,7 +6,8 @@ A simple, ready-to-use Docker environment for Moodle using Apache, PHP, and MySQ
 
 - **PHP 8.4 & Apache**: Built on official PHP images with all required extensions for Moodle.
 - **MySQL 8.4**: Pre-configured database service with health checks.
-- **Auto-Installation**: Automatically downloads Moodle and configures `config.php` based on your `.env`.
+- **Moodle in the image**: Moodle is downloaded when the image is built, so every container starts the same code and starts fast.
+- **Automatic upgrades**: A pending Moodle upgrade runs when the container starts, with maintenance mode on.
 - **Add-on plugins**: A volume that survives redeploys (see [Add-on plugins](#add-on-plugins)).
 - **Runs on Dokploy**: See [DEPLOYMENT.md](DEPLOYMENT.md) for setup, cron, email, backups, upgrades and troubleshooting.
 
@@ -59,12 +60,24 @@ The following environment variables in your `.env` file control the setup:
 
 ### Moodle
 
-| Variable           | Description                         | Example                                                        |
-| ------------------ | ----------------------------------- | -------------------------------------------------------------- |
-| `MOODLE_VERSION`   | Moodle version to download          | `stable501`                                                    |
-| `MOODLE_URL`       | Direct download link for Moodle     | `https://packaging.moodle.org/stable501/moodle-latest-501.zip` |
-| `MOODLE_WWW_ROOT`  | The public URL of your Moodle site  | `http://example.com`                                           |
-| `MOODLE_DATA_ROOT` | Path to moodledata inside container | `/var/www/html/moodledata`                                     |
+| Variable              | Description                                                        | Example                    |
+| --------------------- | ------------------------------------------------------------------ | -------------------------- |
+| `MOODLE_WWW_ROOT`     | The public URL of your Moodle site                                 | `http://example.com`       |
+| `MOODLE_DATA_ROOT`    | Path to moodledata inside container                                | `/var/www/html/moodledata` |
+| `MOODLE_AUTO_UPGRADE` | Run a pending upgrade when the container starts. Default is `true` | `false`                    |
+
+### Build settings
+
+These are Docker build arguments. They are used when the image is built, not when the container runs.
+
+| Argument         | Description                                                                         | Default     |
+| ---------------- | ----------------------------------------------------------------------------------- | ----------- |
+| `MOODLE_VERSION` | Moodle branch to download. The newest release of it is used                         | `stable501` |
+| `MOODLE_URL`     | Direct download link. Use it to pin a release, such as `.../stable501/moodle-5.1.10.zip` | _(none)_    |
+| `MOODLE_BUILD`   | Change it to any new value to download Moodle again                                 | _(none)_    |
+
+> [!NOTE]
+> Docker reuses the download step from its cache. Without a new `MOODLE_BUILD` value, a rebuild keeps the Moodle version it already has.
 
 ### Database
 
@@ -126,19 +139,18 @@ With Docker Compose, you can mount folders from your computer in `docker-compose
 
 Each time the container starts, `entrypoint.sh` does this:
 
-1. If there is no `moodle` folder, it downloads Moodle and runs `composer install`.
-2. It copies a mounted `config.php` over `moodle/config.php`.
-3. It copies the `local/` volume into `moodle/public/local/`.
-4. It copies the `addons/` volume into `moodle/public/`.
-5. It fixes the owner of `moodledata`.
+1. It copies a mounted `config.php` over `moodle/config.php`.
+2. It copies the `local/` volume into `moodle/public/local/`.
+3. It copies the `addons/` volume into `moodle/public/`.
+4. It fixes the owner of `moodledata`.
+5. If a Moodle upgrade is pending, it turns on maintenance mode, runs the upgrade, clears the caches and turns maintenance mode off. Set `MOODLE_AUTO_UPGRADE=false` to skip this step.
 
-The `moodle` folder is not a volume. It is rebuilt every time the container is recreated.
+Moodle itself is downloaded when the image is built (see [Build settings](#build-settings)). It is not a volume, so plugins installed from the admin page are not kept (see below).
+
+If the upgrade fails, the site stays in maintenance mode and the reason is in the container log. Fix the cause and redeploy. The database is not rolled back, so keep a backup (see [Upgrades](DEPLOYMENT.md#upgrades)).
 
 > [!WARNING]
-> Moodle is downloaded at start, and `stable501` means "the latest 5.1". A redeploy can bring a newer release, so you may need to run the [upgrade](DEPLOYMENT.md#upgrades).
-
-> [!WARNING]
-> Do not mount a volume inside `/var/www/html/moodle`. The folder would exist before the download, so Moodle would never be downloaded. Use the `local/` and `addons/` volumes instead.
+> Do not mount a volume inside `/var/www/html/moodle`. It would hide the Moodle that is in the image. Use the `local/` and `addons/` volumes instead.
 
 ## Add-on plugins
 
@@ -163,7 +175,7 @@ addons/
 1. Download the zip from the Moodle plugins directory.
 2. Unzip it into the right folder in the `addons` volume. For example, `mod_zoom` goes to `mod/zoom`, `block_attendance` to `blocks/attendance`, and `format_tiles` to `course/format/tiles`.
 3. Make `www-data` (user ID 33) the owner of the files.
-4. Redeploy. Then open **Site administration**, **Notifications** to run the upgrade.
+4. Redeploy. The container runs the plugin upgrade when it starts.
 
 The plugin version must match the version in the database, or Moodle will ask for an upgrade.
 

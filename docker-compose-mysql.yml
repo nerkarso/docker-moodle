@@ -16,16 +16,19 @@ services:
       retries: 10
 
   moodle:
-    build: .
+    build:
+      context: .
+      args:
+        MOODLE_VERSION: ${MOODLE_VERSION:-stable501}
+        MOODLE_URL: ${MOODLE_URL:-}
+        MOODLE_BUILD: ${MOODLE_BUILD:-}
+    env_file: .env
     depends_on:
       mysql:
         condition: service_healthy
-    environment:
-      MOODLE_VERSION: ${MOODLE_VERSION}
-      MOODLE_URL: ${MOODLE_URL}
     volumes:
       - moodle_data:/var/www/html/moodledata
-      # Do not mount inside /var/www/html/moodle: Moodle is not downloaded then.
+      # Do not mount inside /var/www/html/moodle: it would hide the Moodle in the image.
       # - ./src/local:/var/www/html/local
       # - ./src/addons:/var/www/html/addons
     ports:

@@ -2,27 +2,9 @@
 
 set -e
 
-# Construct Moodle URL
-if [ -n "$MOODLE_VERSION" ]; then
-  MOODLE_URL="https://packaging.moodle.org/${MOODLE_VERSION}/moodle-latest-${MOODLE_VERSION#stable}.zip"
-else
-  MOODLE_URL=${MOODLE_URL}
-fi
-
 if [ ! -d moodle ]; then
-  # Download and extract Moodle
-  curl -o moodle.zip $MOODLE_URL
-  unzip moodle.zip
-  rm moodle.zip
-
-  # Move config
-  mv config-dist.php moodle/config.php
-
-  # Install dependencies
-  composer install --no-dev --classmap-authoritative --working-dir=moodle
-  
-  # Set permissions
-  chown -R www-data:www-data moodle
+  echo "Moodle is missing from the image. Rebuild the image, and do not mount a volume at /var/www/html/moodle." >&2
+  exit 1
 fi
 
 # Copy volume mounted config
@@ -52,5 +34,39 @@ fi
 
 # Ensure permissions for moodledata
 chown -R www-data:www-data moodledata
+
+# Run a pending Moodle upgrade before Apache starts.
+# Turn it off with MOODLE_AUTO_UPGRADE=false.
+moodle_cli() {
+  su www-data -s /bin/sh -c "cd /var/www/html/moodle && php admin/cli/$*"
+}
+
+if [ "${MOODLE_AUTO_UPGRADE:-true}" = "true" ]; then
+  rc=0
+  moodle_cli "upgrade.php --is-pending" >/dev/null 2>&1 || rc=$?
+
+  if [ "$rc" -eq 2 ]; then
+    echo "Moodle upgrade is pending. Turning on maintenance mode and upgrading."
+
+    # Only turn maintenance mode off again if it was off before.
+    was_on=$(moodle_cli "cfg.php --name=maintenance_enabled" 2>/dev/null || true)
+    moodle_cli "maintenance.php --enable" || true
+
+    urc=0
+    moodle_cli "upgrade.php --non-interactive" || urc=$?
+
+    if [ "$urc" -eq 0 ]; then
+      moodle_cli "purge_caches.php" || true
+      if [ "$was_on" != "1" ]; then
+        moodle_cli "maintenance.php --disable" || true
+      fi
+      echo "Moodle upgrade finished."
+    else
+      echo "Moodle upgrade FAILED (exit code $urc). The site stays in maintenance mode. Read the log above, fix the cause, then redeploy." >&2
+    fi
+  elif [ "$rc" -ne 0 ]; then
+    echo "Skipping the upgrade check (exit code $rc). The database may not be ready or Moodle is not installed yet."
+  fi
+fi
 
 exec "$@"
