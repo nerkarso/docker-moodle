@@ -25,11 +25,9 @@ services:
       MOODLE_URL: ${MOODLE_URL}
     volumes:
       - moodle_data:/var/www/html/moodledata
-      # - ./src/mod:/var/www/html/moodle/public/mod
-      # - ./src/blocks:/var/www/html/moodle/public/blocks
-      # - ./src/theme:/var/www/html/moodle/public/theme
-      # - ./src/local:/var/www/html/moodle/public/local
-      # - ./src/question/type:/var/www/html/moodle/public/question/type
+      # Do not mount inside /var/www/html/moodle: Moodle is not downloaded then.
+      # - ./src/local:/var/www/html/local
+      # - ./src/addons:/var/www/html/addons
     ports:
       - '8080:80'
 

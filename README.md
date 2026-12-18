@@ -7,6 +7,8 @@ A simple, ready-to-use Docker environment for Moodle using Apache, PHP, and MySQ
 - **PHP 8.4 & Apache**: Built on official PHP images with all required extensions for Moodle.
 - **MySQL 8.4**: Pre-configured database service with health checks.
 - **Auto-Installation**: Automatically downloads Moodle and configures `config.php` based on your `.env`.
+- **Add-on plugins**: A volume that survives redeploys (see [Add-on plugins](#add-on-plugins)).
+- **Runs on Dokploy**: See [DEPLOYMENT.md](DEPLOYMENT.md) for setup, cron, email, backups, upgrades and troubleshooting.
 
 ## Prerequisites
 
@@ -64,7 +66,7 @@ The following environment variables in your `.env` file control the setup:
 | `MOODLE_WWW_ROOT`  | The public URL of your Moodle site  | `http://example.com`                                           |
 | `MOODLE_DATA_ROOT` | Path to moodledata inside container | `/var/www/html/moodledata`                                     |
 
-### Moodle Database
+### Database
 
 | Variable              | Description                                    | Example              |
 | --------------------- | ---------------------------------------------- | -------------------- |
@@ -76,20 +78,23 @@ The following environment variables in your `.env` file control the setup:
 | `MOODLE_DB_PREFIX`    | Database table prefix                          | `mdl_`               |
 | `MOODLE_DB_COLLATION` | Database collation                             | `utf8mb4_0900_ai_ci` |
 
-## Persistence
+### Sessions
 
-To persist data, you can mount local directories to the container in `docker-compose-mysql.yml`.
+Optional. Sessions use Redis when `MOODLE_REDIS_HOST` is set.
 
-- **Moodle Data**: `/var/www/html/moodledata`
-- **Activity Modules**: `./src/mod` → `/var/www/html/moodle/public/mod`
-- **Blocks**: `./src/blocks` → `/var/www/html/moodle/public/blocks`
-- **Themes**: `./src/theme` → `/var/www/html/moodle/public/theme`
-- **Local Plugins**: `./src/local` → `/var/www/html/moodle/public/local`
-- **Question Types**: `./src/question/type` → `/var/www/html/moodle/public/question/type`
+> [!NOTE]
+> Caches are set up in Moodle's admin pages instead.
 
-When using Docker Compose:
+| Variable                  | Description                          | Default  |
+| ------------------------- | ------------------------------------ | -------- |
+| `MOODLE_REDIS_HOST`       | Redis host. Empty disables           | _(none)_ |
+| `MOODLE_REDIS_PORT`       | Port                                 | `6379`   |
+| `MOODLE_REDIS_PASS`       | Password                             | _(none)_ |
+| `MOODLE_REDIS_SESSION_DB` | Database number for sessions         | `0`      |
+| `MOODLE_REDIS_PREFIX`     | Key prefix for sessions              | `sess_`  |
 
-- **Database**: `/var/lib/mysql`
+> [!WARNING]
+> With Redis sessions on, nobody can log in while Redis is down. Switching on also logs everyone out once.
 
 ## Useful Commands
 
@@ -100,3 +105,66 @@ When using Docker Compose:
 | View logs        | `docker compose -f docker-compose-mysql.yml logs -f`          |
 | Rebuild image    | `docker compose -f docker-compose-mysql.yml build --no-cache` |
 | Reset everything | `docker compose -f docker-compose-mysql.yml down -v`          |
+
+## Persistence
+
+With Docker Compose, you can mount folders from your computer in `docker-compose-mysql.yml`:
+
+- **Moodle data**: `/var/www/html/moodledata`
+- **Local plugins**: `./src/local` → `/var/www/html/local`
+- **Add-on plugins**: `./src/addons` → `/var/www/html/addons`
+- **Database**: `/var/lib/mysql`
+
+## How the container starts
+
+Each time the container starts, `entrypoint.sh` does this:
+
+1. If there is no `moodle` folder, it downloads Moodle and runs `composer install`.
+2. It copies a mounted `config.php` over `moodle/config.php`.
+3. It copies the `local/` volume into `moodle/public/local/`.
+4. It copies the `addons/` volume into `moodle/public/`.
+5. It fixes the owner of `moodledata`.
+
+The `moodle` folder is not a volume. It is rebuilt every time the container is recreated.
+
+> [!WARNING]
+> Moodle is downloaded at start, and `stable501` means "the latest 5.1". A redeploy can bring a newer release, so you may need to run the [upgrade](DEPLOYMENT.md#upgrades).
+
+> [!WARNING]
+> Do not mount a volume inside `/var/www/html/moodle`. The folder would exist before the download, so Moodle would never be downloaded. Use the `local/` and `addons/` volumes instead.
+
+## Add-on plugins
+
+Plugins you install from the admin page are saved inside the container. They are lost when the container is recreated (every deploy, for example). Moodle then says the plugins are missing, but their data stays in the database.
+
+To keep them, put the plugin code in a volume mounted at `/var/www/html/addons`. Use the same folders as `moodle/public`:
+
+```
+addons/
+  mod/attendance/            activity modules
+  mod/customcert/
+  blocks/configurable_reports/
+  course/format/tiles/       course formats
+  auth/edwiserbridge/        authentication plugins
+  report/payments/
+  grade/export/checklist/
+  local/gradebook/           local plugins
+```
+
+**To add a plugin:**
+
+1. Download the zip from the Moodle plugins directory.
+2. Unzip it into the right folder in the `addons` volume. For example, `mod_zoom` goes to `mod/zoom`, `block_attendance` to `blocks/attendance`, and `format_tiles` to `course/format/tiles`.
+3. Make `www-data` (user ID 33) the owner of the files.
+4. Redeploy. Then open **Site administration**, **Notifications** to run the upgrade.
+
+The plugin version must match the version in the database, or Moodle will ask for an upgrade.
+
+To see which plugins are missing:
+
+```bash
+php admin/cli/uninstall_plugins.php --show-missing
+```
+
+> [!CAUTION]
+> Never click "Uninstall" on a missing plugin. It deletes the plugin's data, such as issued certificates.
