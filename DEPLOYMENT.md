@@ -84,6 +84,163 @@ In Moodle, open **Site administration**, **Server**, **Email**, **Outgoing mail 
 - After you add each backup, run it once by hand and check that the file is in the bucket.
 - After you add or update a plugin, run its backup by hand. Do not wait for Sunday.
 
+## Sessions and caches with Valkey
+
+[Valkey](https://valkey.io) is a Redis-compatible store. Moodle can keep its sessions and its application cache in it, instead of on disk. This section shows how to run Valkey on Dokploy and connect Moodle to it. The image already includes the PHP Redis extension, which works with Valkey.
+
+> [!NOTE]
+> Valkey is optional. Without it, Moodle keeps sessions and caches in `moodledata`.
+
+### Steps
+
+1. [Create the Valkey app](#1-create-the-valkey-app) and give it a config file with two passwords.
+2. [Connect Moodle](#2-connect-moodle): add the `MOODLE_REDIS_*` variables, then redeploy. Sessions now use Valkey.
+3. In Moodle, add a Redis cache store and point the **Application** cache at it.
+4. [Check that it works](#3-check-that-it-works).
+
+### What to expect
+
+- **Faster pages after a cache purge or restart.** Caches survive a Moodle restart because they live in Valkey.
+- **Moodle needs Valkey to log in.** If Valkey is down, nobody can log in. Keep it running.
+- **Everyone is logged out once** when you switch sessions to Valkey.
+- **Valkey needs very little memory** for sessions and caches (a few MB for a small site).
+
+### 1. Create the Valkey app
+
+In the same Dokploy project as Moodle, create an **Application** from a Docker image:
+
+| Setting       | Value                                  |
+| ------------- | -------------------------------------- |
+| Image         | `valkey/valkey:9.2.2-alpine`           |
+| Command       | leave empty                            |
+| Args          | `valkey-server`, then `/etc/valkey/valkey.conf` (one per line) |
+| Volume mount  | `/data` (keeps the data across restarts) |
+| File mount    | `valkey.conf` at `/etc/valkey/valkey.conf` |
+| Memory limit  | 6 GB (`6442450944` bytes), see below   |
+
+Do not add a domain or a published port. Valkey is only for other apps in the same project, which reach it by its Dokploy app name on port `6379`.
+
+> [!WARNING]
+> Leave **Command** empty. It replaces the image's start script. Use **Args** only.
+
+Pin the image version. Do not use `latest`.
+
+#### The `valkey.conf` file
+
+```
+bind 0.0.0.0
+port 6379
+protected-mode yes
+dir /data
+appendonly yes
+appendfsync everysec
+maxmemory 4gb
+maxmemory-policy noeviction
+user default on >CHANGE_ME_MOODLE_PASSWORD ~* &* +@all -@admin
+user admin on >CHANGE_ME_ADMIN_PASSWORD ~* &* +@all
+```
+
+Replace both passwords with long random ones (for example `openssl rand -base64 30`).
+
+- **`user default`** is the login Moodle uses. Moodle's Redis settings only take a password, so Moodle can only log in as `default`. It cannot run admin commands such as `CONFIG`.
+- **`user admin`** can run everything. Use it only for Valkey Admin or `valkey-cli`.
+- **`appendonly yes`** writes changes to disk, so sessions survive a restart. With `everysec`, a crash can lose about the last second.
+- **`maxmemory 4gb`** with **`noeviction`** means that when memory is full, writes fail instead of data being deleted. That is safer for sessions, but a full Valkey stops logins. Watch its memory use.
+- Set the container **memory limit** about 1.5 times `maxmemory`. The background save of the data file can briefly need extra memory.
+
+#### Server setting
+
+Valkey warns if memory overcommit is off. On the Docker host, run once:
+
+```bash
+echo "vm.overcommit_memory = 1" > /etc/sysctl.d/20-valkey.conf
+sysctl --system
+```
+
+This setting is for the whole server. Restart Valkey afterwards.
+
+### 2. Connect Moodle
+
+#### Sessions
+
+Add these to the Moodle app's **Environment** tab:
+
+```
+MOODLE_REDIS_HOST=<valkey app name>
+MOODLE_REDIS_PORT=6379
+MOODLE_REDIS_PASS=<the password of the default user>
+MOODLE_REDIS_SESSION_DB=0
+MOODLE_REDIS_PREFIX=sess_
+```
+
+If the Moodle app uses a `config.php` file mount, it must contain the Redis block from `config-dist.php`. The mount replaces the file in the image, so a new block in the repository does nothing until you paste it in. Then redeploy Moodle.
+
+#### Application cache
+
+1. In Moodle, open **Site administration**, **Plugins**, **Caching**, **Configuration**.
+2. Add a **Redis** instance. Set the server to `<valkey app name>:6379`, the same password, and the prefix `mdl_`.
+3. Under **Stores used when no mapping is present**, set **Application** to the new store. Leave **Session** and **Request** alone.
+
+Moodle saves this in `moodledata/muc/config.php`. Purging caches only removes cache keys, so sessions are not lost.
+
+### 3. Check that it works
+
+From the Docker host, run `valkey-cli` inside the Valkey container:
+
+```bash
+# should say: NOAUTH Authentication required
+docker exec <container> valkey-cli ping
+
+# should say: PONG
+docker exec <container> valkey-cli --user default --pass '<password>' --no-auth-warning ping
+
+# should be refused with NOPERM
+docker exec <container> valkey-cli --user default --pass '<password>' --no-auth-warning config get maxmemory
+```
+
+After a login, Valkey should hold keys that start with `sess_`. After you open a few pages, it should also hold keys that start with `mdl_`:
+
+```bash
+docker exec <container> valkey-cli --user admin --pass '<admin password>' --no-auth-warning --scan --pattern 'sess_*'
+```
+
+Also check that no port is published to the internet. From another machine, port `6379` should be closed.
+
+### 4. Valkey Admin (optional)
+
+[Valkey Admin](https://valkey.io/topics/valkey-admin/) is a web page for browsing keys and running commands.
+
+> [!WARNING]
+> Valkey Admin has no login of its own. Anyone who can open the page can run commands as the user you connect with. Never put it on a public domain without protection.
+
+Create another **Application** from the image `valkey/valkey-admin` (pin a version, for example `1.4.0`) with:
+
+- Environment: `DEPLOYMENT_MODE=Web`
+- A published port: `8080` to `8080`. Keep that port closed in your firewall.
+
+Do not put the Valkey password in its environment. You enter it in the page.
+
+Open it through an SSH tunnel:
+
+```bash
+ssh -L 8080:localhost:8080 <your-server>
+```
+
+Then browse to `http://localhost:8080`. Connect with host `<valkey app name>`, port `6379`, user `admin`, and no TLS.
+
+### Valkey troubleshooting
+
+| Problem                                      | Cause and fix                                                                 |
+| -------------------------------------------- | ----------------------------------------------------------------------------- |
+| Nobody can log in                            | Valkey is down, full or the password is wrong. Check the Valkey app and logs. |
+| `NOAUTH` or `WRONGPASS` in Moodle logs       | `MOODLE_REDIS_PASS` does not match the `default` user's password.             |
+| `NOPERM` for the `default` user              | Moodle used a command that `-@admin` blocks. Look at the command in the log.  |
+| Valkey keeps restarting                      | **Command** is set, or `valkey.conf` has a mistake. Clear it and check logs.   |
+| Warning about memory overcommit              | Set `vm.overcommit_memory = 1` on the host (see above).                       |
+| Writes fail with `OOM command not allowed`   | Valkey reached `maxmemory`. Raise the limit or look for what fills it.        |
+| Moodle shows an error about the Redis class  | The image was built without the PHP Redis extension. Rebuild it.              |
+| You changed `valkey.conf` and nothing changed | Redeploy the Valkey app. The file is read at start.                           |
+
 ## Upgrades
 
 Run these after the Moodle code changes (a redeploy that downloaded a newer version, or restored plugins). Take a database dump first.

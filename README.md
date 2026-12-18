@@ -82,8 +82,15 @@ The following environment variables in your `.env` file control the setup:
 
 Optional. Sessions use Redis when `MOODLE_REDIS_HOST` is set.
 
-> [!NOTE]
-> Caches are set up in Moodle's admin pages instead.
+For a full setup with Valkey on Dokploy, including the server file, passwords and checks, see [DEPLOYMENT.md](DEPLOYMENT.md#sessions-and-caches-with-valkey).
+
+To keep Moodle's caches in Redis too, add a cache store in Moodle:
+
+1. Open **Site administration**, **Plugins**, **Caching**, **Configuration**.
+2. Under **Installed cache stores**, add a **Redis** instance. Set the server (`host:port`), the password and a key prefix such as `mdl_`.
+3. Under **Stores used when no mapping is present**, set **Application** to the new store. Leave **Session** and **Request** as they are.
+
+Caches are not set by an environment variable. Moodle saves the choice in `moodledata/muc/config.php`, so it is kept with the `moodledata` volume and backup. Purging caches only removes cache keys, so sessions stay.
 
 | Variable                  | Description                          | Default  |
 | ------------------------- | ------------------------------------ | -------- |
