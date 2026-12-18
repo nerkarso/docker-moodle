@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y \
     locales \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Composer from the official image.
+# Install Composer from the official image
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 
 # Build GD with JPEG, FreeType and WebP support
@@ -37,6 +37,11 @@ RUN docker-php-ext-install -j$(nproc) \
     opcache \
     soap \
     exif
+
+# PHP Redis extension, used for sessions and caches
+RUN pecl install -D 'enable-redis-igbinary="no" enable-redis-lzf="no" enable-redis-zstd="no" enable-redis-msgpack="no" enable-redis-lz4="no" enable-redis-lz4-bundled="no"' redis-6.3.0 \
+    && docker-php-ext-enable redis \
+    && rm -rf /tmp/pear
 
 # Configure PHP settings
 RUN echo 'zend.exception_ignore_args = On' >> /usr/local/etc/php/php.ini
