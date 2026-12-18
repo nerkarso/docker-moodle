@@ -225,10 +225,12 @@ Do not put the Valkey password in its environment. You enter it in the page.
 Open it through an SSH tunnel:
 
 ```bash
-ssh -L 8080:localhost:8080 <your-server>
+ssh -N -L 8080:127.0.0.1:8080 <your-server>
 ```
 
-Then browse to `http://localhost:8080`. Connect with host `<valkey app name>`, port `6379`, user `admin`, and no TLS.
+Use `127.0.0.1` and not `localhost` in the tunnel. On many servers `localhost` means IPv6 first, and Docker only listens on IPv4, so the tunnel would not connect.
+
+Then browse to `http://localhost:8080` on your computer. Connect with host `<valkey app name>`, port `6379`, user `admin`, and no TLS.
 
 ### Valkey troubleshooting
 
