@@ -42,14 +42,21 @@ moodle_cli() {
 }
 
 if [ "${MOODLE_AUTO_UPGRADE:-true}" = "true" ]; then
+  # This file exists while maintenance mode was turned on by this script.
+  # It lets a later start turn maintenance mode off after a failed upgrade is fixed.
+  marker="${MOODLE_DATA_ROOT:-moodledata}/.auto-upgrade-maintenance"
+
   rc=0
   moodle_cli "upgrade.php --is-pending" >/dev/null 2>&1 || rc=$?
 
   if [ "$rc" -eq 2 ]; then
     echo "Moodle upgrade is pending. Turning on maintenance mode and upgrading."
 
-    # Only turn maintenance mode off again if it was off before.
+    # Do not take over maintenance mode that someone else turned on.
     was_on=$(moodle_cli "cfg.php --name=maintenance_enabled" 2>/dev/null || true)
+    if [ -f "$marker" ] || [ -z "$was_on" ] || [ "$was_on" = "0" ]; then
+      touch "$marker"
+    fi
     moodle_cli "maintenance.php --enable" || true
 
     urc=0
@@ -57,14 +64,21 @@ if [ "${MOODLE_AUTO_UPGRADE:-true}" = "true" ]; then
 
     if [ "$urc" -eq 0 ]; then
       moodle_cli "purge_caches.php" || true
-      if [ "$was_on" != "1" ]; then
+      if [ -f "$marker" ]; then
         moodle_cli "maintenance.php --disable" || true
+        rm -f "$marker"
       fi
       echo "Moodle upgrade finished."
     else
       echo "Moodle upgrade FAILED (exit code $urc). The site stays in maintenance mode. Read the log above, fix the cause, then redeploy." >&2
     fi
-  elif [ "$rc" -ne 0 ]; then
+  elif [ "$rc" -eq 0 ]; then
+    if [ -f "$marker" ]; then
+      echo "No upgrade is pending. Turning off the maintenance mode left by an earlier failed upgrade."
+      moodle_cli "maintenance.php --disable" || true
+      rm -f "$marker"
+    fi
+  else
     echo "Skipping the upgrade check (exit code $rc). The database may not be ready or Moodle is not installed yet."
   fi
 fi

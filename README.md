@@ -147,7 +147,7 @@ Each time the container starts, `entrypoint.sh` does this:
 
 Moodle itself is downloaded when the image is built (see [Build settings](#build-settings)). It is not a volume, so plugins installed from the admin page are not kept (see below).
 
-If the upgrade fails, the site stays in maintenance mode and the reason is in the container log. Fix the cause and redeploy. The database is not rolled back, so keep a backup (see [Upgrades](DEPLOYMENT.md#upgrades)).
+If the upgrade fails, the site stays in maintenance mode and the reason is in the container log. Fix the cause and redeploy: when nothing is pending any more, the container turns maintenance mode off by itself. The database is not rolled back, so keep a backup (see [Upgrades](DEPLOYMENT.md#upgrades)).
 
 > [!WARNING]
 > Do not mount a volume inside `/var/www/html/moodle`. It would hide the Moodle that is in the image. Use the `local/` and `addons/` volumes instead.

@@ -286,7 +286,7 @@ Set `MOODLE_URL` to a release link, such as `https://packaging.moodle.org/stable
 
 ### If the upgrade fails
 
-The site stays in maintenance mode, and the log shows why. Fix the cause (often a plugin without a compatible version) and deploy again. If you must go back, restore the database backup and deploy the previous version.
+The site stays in maintenance mode, and the log shows why. Fix the cause (often a plugin without a compatible version) and deploy again. On the next start the container turns maintenance mode off by itself, or runs the upgrade again if it is still pending. If you must go back, restore the database backup and deploy the previous version.
 
 ## Moving to a new server
 
